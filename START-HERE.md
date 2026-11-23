@@ -1,6 +1,26 @@
 # Sunil's Micromouse setup
 
-## Open and build
+## Build on macOS with Clang
+
+Install STM32CubeIDE for Visual Studio Code and its
+[ST Arm Clang toolchain](https://dev.st.com/stm32cube-docs/stm32cubeide-vscode/latest/en/docs/markup/basic_concepts/starm-clang.html).
+Open the folder containing `CMakeLists.txt`, then run **Build Rat** from
+**Terminal > Run Task**. From a terminal in the project folder, run:
+
+```sh
+bash tools/rat-macos.sh Build
+```
+
+The firmware is written to `build/macos-clang-debug/26Fall_Rat.elf`.
+The helper finds the Cube CLI and embedded Clang in the standard STM32Cube
+installation. Set `CUBE_CLI` if your Cube CLI is installed elsewhere.
+
+For direct CMake builds with CMake, Ninja, and `starm-clang` on PATH, run
+`cmake --preset macos-clang-debug` and
+`cmake --build --preset macos-clang-debug`. Use `macos-clang-release` in
+both commands for a Release build.
+
+## Build on Windows with GCC
 
 Open this folder in VS Code (the folder containing CMakeLists.txt, not its parent).
 Press Ctrl+Shift+B and choose **Build Rat** if prompted.
@@ -37,7 +57,9 @@ from that file should produce the GPIO setup and interrupt handler automatically
 4. Run **Flash via DFU (CubeProgrammer)**. This builds first, writes the ELF, verifies it, and starts it.
 5. Press NRST if needed, then test KEY and the blue LED.
 
-The equivalent command is `./tools/rat.ps1 -Action Flash`.
+On macOS, the equivalent commands are `bash tools/rat-macos.sh List` and
+`bash tools/rat-macos.sh Flash`. On Windows, use
+`./tools/rat.ps1 -Action List` and `./tools/rat.ps1 -Action Flash`.
 If DFU is not detected, check the cable, repeat the buttons, and inspect Device Manager.
 A yellow warning on STM32 Bootloader means the DFU driver still needs installation;
 use ST's CubeProgrammer driver installer as described in Guide 1.

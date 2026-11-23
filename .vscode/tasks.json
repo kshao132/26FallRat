@@ -20,6 +20,13 @@
             "group": {
                 "kind": "build",
                 "isDefault": true
+            },
+            "osx": {
+                "command": "/bin/bash",
+                "args": [
+                    "${workspaceFolder}/tools/rat-macos.sh",
+                    "Build"
+                ]
             }
         },
         {
@@ -35,7 +42,14 @@
                 "-Action",
                 "Flash"
             ],
-            "problemMatcher": []
+            "problemMatcher": [],
+            "osx": {
+                "command": "/bin/bash",
+                "args": [
+                    "${workspaceFolder}/tools/rat-macos.sh",
+                    "Flash"
+                ]
+            }
         },
         {
             "label": "List DFU devices",
@@ -50,7 +64,14 @@
                 "-Action",
                 "List"
             ],
-            "problemMatcher": []
+            "problemMatcher": [],
+            "osx": {
+                "command": "/bin/bash",
+                "args": [
+                    "${workspaceFolder}/tools/rat-macos.sh",
+                    "List"
+                ]
+            }
         }
     ]
 }

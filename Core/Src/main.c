@@ -28,6 +28,8 @@ directory of this software component.
 #include <stdio.h>
 #include "usbd_cdc_if.h"
 #include "motors.h"
+#include "irs.h"
+#include "delay.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,6 +48,9 @@ directory of this software component.
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+ADC_HandleTypeDef hadc1;
+DMA_HandleTypeDef hdma_adc1;
+
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
@@ -59,14 +64,21 @@ __attribute__((section(".noinit"))) uint32_t dfu_boot_flag;
 volatile int button_held = 0;
 volatile uint32_t press_time = 0; 
 
+uint16_t ir1 = 0;
+uint16_t ir2 = 0;
+uint16_t ir3 = 0;
+uint16_t ir4 = 0;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_DMA_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM4_Init(void);
+static void MX_ADC1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -114,10 +126,12 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_USB_DEVICE_Init();
   MX_TIM1_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
+  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
 HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
 HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
@@ -132,6 +146,7 @@ resetMotors();
 uint32_t demo_start = HAL_GetTick();
 int demo_state = 0;
 
+Delay_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -165,15 +180,37 @@ if (demo_state == 1 && elapsed >= 9000U  ) { // Stops motors after running for 4
     dfu_boot_flag = DFU_MAGIC_KEY;
     HAL_NVIC_SystemReset();
     }
+  // static uint32_t last_tx = 0;
+  // char buf[512];
+  // if (HAL_GetTick() - last_tx >= 50) {
+  //   last_tx = HAL_GetTick();
+  //   int n = snprintf(buf, sizeof(buf), ">left:%d\n>right:%d\n",
+  //                    left_counts, right_counts);
+  //   CDC_Transmit_FS((uint8_t *) buf, (uint16_t) n);
+  // }
+
+  ir1 = readIR(IR_1);
+  ir2 = readIR(IR_2);
+  ir3 = readIR(IR_3);
+  ir4 = readIR(IR_4);
   static uint32_t last_tx = 0;
   char buf[512];
   if (HAL_GetTick() - last_tx >= 50) {
-    last_tx = HAL_GetTick();
-    int n = snprintf(buf, sizeof(buf), ">left:%d\n>right:%d\n",
-                     left_counts, right_counts);
-    CDC_Transmit_FS((uint8_t *) buf, (uint16_t) n);
+      last_tx = HAL_GetTick();
+      int n = snprintf(buf, sizeof(buf),
+          ">left:%d\n"
+          ">right:%d\n"
+                      ">ir1:%u\n"
+                      ">ir2:%u\n"
+                      ">ir3:%u\n"
+                      ">ir4:%u\n",
+                      left_counts, right_counts, ir1, ir2, ir3, ir4);
+      CDC_Transmit_FS((uint8_t *) buf, (uint16_t) n);
   }
+
   }
+
+  
 
   /* USER CODE END 3 */
 }
@@ -221,6 +258,58 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief ADC1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_ADC1_Init(void)
+{
+
+  /* USER CODE BEGIN ADC1_Init 0 */
+
+  /* USER CODE END ADC1_Init 0 */
+
+  ADC_ChannelConfTypeDef sConfig = {0};
+
+  /* USER CODE BEGIN ADC1_Init 1 */
+
+  /* USER CODE END ADC1_Init 1 */
+
+  /** Configure the global features of the ADC (Clock, Resolution, Data Alignment and number of conversion)
+  */
+  hadc1.Instance = ADC1;
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+  hadc1.Init.Resolution = ADC_RESOLUTION_12B;
+  hadc1.Init.ScanConvMode = DISABLE;
+  hadc1.Init.ContinuousConvMode = ENABLE;
+  hadc1.Init.DiscontinuousConvMode = DISABLE;
+  hadc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+  hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+  hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+  hadc1.Init.NbrOfConversion = 1;
+  hadc1.Init.DMAContinuousRequests = ENABLE;
+  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  if (HAL_ADC_Init(&hadc1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Configure for the selected ADC regular channel its corresponding rank in the sequencer and its sample time.
+  */
+  sConfig.Channel = ADC_CHANNEL_8;
+  sConfig.Rank = 1;
+  sConfig.SamplingTime = ADC_SAMPLETIME_3CYCLES;
+  if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN ADC1_Init 2 */
+
+  /* USER CODE END ADC1_Init 2 */
+
 }
 
 /**
@@ -384,6 +473,22 @@ static void MX_TIM4_Init(void)
 }
 
 /**
+  * Enable DMA controller clock
+  */
+static void MX_DMA_Init(void)
+{
+
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA2_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA2_Stream0_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream0_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream0_IRQn);
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -404,6 +509,12 @@ static void MX_GPIO_Init(void)
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
 
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, Emitter4_Pin|Emitter3_Pin|Emitter2_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(Emitter1_GPIO_Port, Emitter1_Pin, GPIO_PIN_RESET);
+
   /*Configure GPIO pin : LED_Pin */
   GPIO_InitStruct.Pin = LED_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
@@ -416,6 +527,20 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(Button_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : Emitter4_Pin Emitter3_Pin Emitter2_Pin */
+  GPIO_InitStruct.Pin = Emitter4_Pin|Emitter3_Pin|Emitter2_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : Emitter1_Pin */
+  GPIO_InitStruct.Pin = Emitter1_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(Emitter1_GPIO_Port, &GPIO_InitStruct);
 
   /* EXTI interrupt init*/
   HAL_NVIC_SetPriority(EXTI0_IRQn, 0, 0);
