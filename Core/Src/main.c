@@ -30,6 +30,7 @@ directory of this software component.
 #include "motors.h"
 #include "irs.h"
 #include "delay.h"
+#include "pid.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -142,6 +143,7 @@ HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_3);
 HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_4);
 resetMotors();
 Delay_Init();
+pidEnabled = 1;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -155,6 +157,8 @@ Delay_Init();
   right_counts = getRightEncoderCounts();
  if (button_held && (HAL_GetTick() - press_time >= 1000U)) {
     // Blink three times before entering DFU.
+    pidEnabled = 0;
+    resetMotors();
     for (int i = 0; i < 6; i++) {
         HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
         HAL_Delay(100);

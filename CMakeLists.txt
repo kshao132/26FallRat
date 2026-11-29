@@ -52,6 +52,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 	Core/Src/motors.c
     Core/Src/irs.c
     Core/Src/delay.c
+    Core/Src/controller.c
+    Core/Src/pid.c
+    Core/Src/systick.c
 
 )
 
