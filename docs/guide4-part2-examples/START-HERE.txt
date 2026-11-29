@@ -1,0 +1,98 @@
+GUIDE 4 PART 2 EXAMPLES - NOT INSTALLED IN YOUR WORKING PROJECT
+
+Your current Guide 4 Part 1 code is unchanged. These are separate reference
+implementations, not a calibrated rat program. Their constants are examples.
+Guide requirements: Part 1 straight driving; Part 2 distance/angle goals,
+completion detection, turns, fixed-distance moves, and a route. Smoothing is
+optional. The structure, bounds, fault flag, tolerances and PWM limits here
+are implementation choices, not exact code specified by the guide.
+
+PREREQUISITES
+1. Finish Part 1 and tune its angle gains on the rat.
+2. Confirm both encoder counts increase when the wheels roll forward, and
+   positive commands drive both wheels forward. If an encoder accessor's
+   sign needs changing, normalize it in encoders.c before Part 2 testing.
+3. With motor output disabled and counts reset, roll one cell and measure
+   (left + right)/2. Put the result in COUNTS_PER_CELL.
+4. Rotate the rat 90 degrees with wheels rolling, not sliding. Measure
+   abs(left - right). Put that in COUNTS_PER_90_DEGREES.
+5. Enter the measured counts and tuned gains in guide4_config.h. Calibration
+   defaults to zero, so move/turn intentionally reject commands as supplied.
+   Gains default to zero, so there is no motor correction until you tune.
+
+WHAT EACH FILE DEMONSTRATES
+pid.c: resetPID, setters, distance/angle PD, bounded motor outputs, optional
+PWM ramp, stable completion detection, stopPID, and a counter-range stop.
+controller.c: move(n), turn(n), and runPath (six cells and two turns).
+guide4_config.h: all measured/tuned values and optional ramp setting.
+systick.c: Part 2 update hook without the Part 1 counter-rebasing block.
+
+WHEN READY TO INTEGRATE
+Do not add these alongside the current modules: the function names overlap.
+Replace corresponding Core/Src and Core/Inc files, copy guide4_config.h into
+Core/Inc, and keep the existing systick.h. CMake already lists the .c files.
+Do not replace generated CubeMX files with these examples.
+
+MAIN.C CONNECTIONS (inside USER CODE sections)
+Includes:
+    #include "pid.h"
+    #include "controller.h"
+
+After existing encoder/PWM setup and Delay_Init, in USER CODE BEGIN 2:
+    resetPID();
+Remove Part 1's standalone `pidEnabled = 1;`: move/turn now enable control.
+
+FOR A SINGLE TURN TEST: after resetPID(), before while(1):
+    turn(1);
+In while(1):
+    PIDdone();
+Keep normal Teleplot/DFU handling. Do not also call runPath during this test.
+
+FOR A SINGLE DISTANCE TEST: use move(1) instead of turn(1) before while(1).
+Keep PIDdone() in the loop. Do not issue move(1) repeatedly in the loop or
+you will start a new move whenever the previous one finishes.
+
+FOR THE ROUTE: do not issue an initial move/turn before while(1). In the loop:
+    PIDdone();
+    runPath();
+Use a main-loop routeEnabled flag to gate runPath if you want a manual start.
+If manually stopping a route, clear routeEnabled before stopPID(), otherwise
+runPath will issue another command when it sees STATE_IDLE.
+
+DFU: before the existing blink/reset sequence:
+    stopPID();
+Then enter DFU as before. Hardware initialization must be complete before any
+resetPID/stopPID call. No USB calls or HAL_Delay belong inside updatePID.
+
+TELEPLOT: keep transmission in main. Add these lines to your existing format:
+    ">distanceError:%ld\n"
+    ">angleError:%ld\n"
+and these matching arguments at the END of the matching argument list:
+    (long)pidDistanceError, (long)pidAngleError
+This prints integer counts, truncating fractional distance counts. Read each
+once if taking a local snapshot. Multi-field snapshots are not atomic.
+
+OPTIONAL SMOOTHING
+PWM_CHANGE_PER_TICK = 0 disables the ramp. A positive value limits command
+change per millisecond. It applies on acceleration and deceleration, so it
+changes tuning and stopping distance. Immediate stopPID bypasses the ramp.
+This is a PWM command ramp, not measured physical acceleration control.
+
+LIMITATIONS / TEST ORDER
+1. Build; first verify directions with wheels clear of the surface.
+2. Test one turn, then one cell, then the route in a suitable open area.
+3. Check errors, completion thresholds and power limits on real hardware.
+4. This example has no stalled-motor timeout. A disconnected encoder or a
+   stalled rat may keep a command active; supervise and stop it. Add a tested
+   timeout/fault policy before unsupervised use.
+5. This is encoder-based motion. Slip, wheel-size differences, battery state
+   and surface friction still affect physical accuracy. IR wall correction,
+   automatic maze solving and fastest-path planning are not implemented.
+6. Do not keep Part 1's automatic encoder counter reset in Part 2. These
+   examples limit commands and stop at 30000 counts rather than rebasing.
+7. resetPID clears pidFault and goals. stopPID stops immediately but does not
+   restart the path or reset encoder counts. runPath's index restarts on MCU
+   reset. Report pidFault in Teleplot when diagnosing a rejected/stopped move.
+
+As supplied this is a calibration-required, stationary reference. It has been
+compile-checked separately, not flashed or physically tested on your rat.
