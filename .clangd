@@ -1,2 +1,2 @@
 CompileFlags:
-  CompilationDatabase: build/macos-clang-debug
+  CompilationDatabase: build/Debug

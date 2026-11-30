@@ -72,8 +72,8 @@ void Error_Handler(void);
 #define Emitter3_GPIO_Port GPIOA
 #define Receiver3_Pin GPIO_PIN_4
 #define Receiver3_GPIO_Port GPIOA
-#define Recevier2_Pin GPIO_PIN_6
-#define Recevier2_GPIO_Port GPIOA
+#define Receiver2_Pin GPIO_PIN_6
+#define Receiver2_GPIO_Port GPIOA
 #define Emitter2_Pin GPIO_PIN_7
 #define Emitter2_GPIO_Port GPIOA
 #define Receiver1_Pin GPIO_PIN_0

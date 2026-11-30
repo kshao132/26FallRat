@@ -104,7 +104,7 @@ void HAL_ADC_MspInit(ADC_HandleTypeDef* hadc)
     PA6     ------> ADC1_IN6
     PB0     ------> ADC1_IN8
     */
-    GPIO_InitStruct.Pin = Receiver4_Pin|Receiver3_Pin|Recevier2_Pin;
+    GPIO_InitStruct.Pin = Receiver4_Pin|Receiver3_Pin|Receiver2_Pin;
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
@@ -163,7 +163,7 @@ void HAL_ADC_MspDeInit(ADC_HandleTypeDef* hadc)
     PA6     ------> ADC1_IN6
     PB0     ------> ADC1_IN8
     */
-    HAL_GPIO_DeInit(GPIOA, Receiver4_Pin|Receiver3_Pin|Recevier2_Pin);
+    HAL_GPIO_DeInit(GPIOA, Receiver4_Pin|Receiver3_Pin|Receiver2_Pin);
 
     HAL_GPIO_DeInit(Receiver1_GPIO_Port, Receiver1_Pin);
 
