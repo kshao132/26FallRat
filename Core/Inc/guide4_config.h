@@ -11,7 +11,7 @@
 #endif
 
 /* Measure these on YOUR rat. Zero means not measured; commands are rejected. */
-#define COUNTS_PER_CELL       1010.0f
+#define COUNTS_PER_CELL       1150.0f
 /* Convert raw right counts to left-equivalent counts before comparing wheels. */
 #define RIGHT_ENCODER_SCALE 0.70f
 /* Part 1 straight-line video settings, kept here for reference:
@@ -42,6 +42,8 @@
 #define MIN_PIVOT_PWM    0.30f
 #define DISTANCE_TOLERANCE_COUNTS 10.0f
 #define ANGLE_TOLERANCE_COUNTS   10.0f
+/* A straight segment can finish within about 2 degrees of its starting heading. */
+#define MOVE_ANGLE_TOLERANCE_COUNTS 20.0f
 #define SETTLED_COUNTS_PER_TICK    1.0f
 #define SETTLED_TICKS             50U
 
@@ -56,5 +58,7 @@
 #define ENCODER_STOP_COUNT 30000
 /* Stop a stuck command. A fresh KEY press can acknowledge a timeout. */
 #define COMMAND_TIMEOUT_MS 3000U
+/* Give the longer cell calibration extra time to settle during a move. */
+#define MOVE_TIMEOUT_MS 3500U
 
 #endif

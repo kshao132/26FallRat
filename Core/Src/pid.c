@@ -106,7 +106,8 @@ void updatePID(void)
         pidFault = PID_FAULT_RANGE;
         return;
     }
-    if ((uint32_t)(HAL_GetTick() - commandStartedAt) >= COMMAND_TIMEOUT_MS) {
+    uint32_t timeoutMs = distanceGoal != 0.0f ? MOVE_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
+    if ((uint32_t)(HAL_GetTick() - commandStartedAt) >= timeoutMs) {
         stopPID();
         pidFault = PID_FAULT_TIMEOUT;
         return;
@@ -128,10 +129,13 @@ void updatePID(void)
     }
 
     uint8_t isPivot = angleGoal != 0.0f && distanceGoal == 0.0f;
+    uint8_t distanceReached = magnitude(distanceError) <= DISTANCE_TOLERANCE_COUNTS;
+    float angleTolerance = isPivot ? ANGLE_TOLERANCE_COUNTS : MOVE_ANGLE_TOLERANCE_COUNTS;
+    uint8_t angleReached = magnitude(angleError) <= angleTolerance;
     /* A pivot uses equal and opposite drive. Its average wheel count can
      * be nonzero because the straight-line scale is applied to both modes. */
     float distanceCorrection = 0.0f;
-    if (!isPivot && magnitude(distanceError) > DISTANCE_TOLERANCE_COUNTS) {
+    if (!isPivot && !distanceReached) {
         distanceCorrection = clamp(
             KP_DISTANCE * distanceError + KD_DISTANCE * distanceChange,
             MAX_DISTANCE_PWM);
@@ -139,19 +143,19 @@ void updatePID(void)
             distanceCorrection = distanceError > 0.0f ? MIN_DISTANCE_PWM : -MIN_DISTANCE_PWM;
         }
     }
-    float angleLimit = isPivot ? MAX_PIVOT_PWM : MAX_ANGLE_PWM;
+    /* Once distance is reached, finish any remaining heading error in place.
+     * Ordinary steering PWM alone can be too low to move a stopped wheel. */
+    uint8_t correctInPlace = isPivot || distanceReached;
+    float angleLimit = correctInPlace ? MAX_PIVOT_PWM : MAX_ANGLE_PWM;
     float angleCorrection = clamp(
         KP_ANGLE * angleError + KD_ANGLE * angleChange,
         angleLimit);
-    if (isPivot) {
-        if (magnitude(angleError) <= ANGLE_TOLERANCE_COUNTS) {
+    if (correctInPlace) {
+        if (angleReached) {
             angleCorrection = 0.0f;
         } else if (magnitude(angleCorrection) < MIN_PIVOT_PWM) {
             angleCorrection = angleError > 0.0f ? MIN_PIVOT_PWM : -MIN_PIVOT_PWM;
         }
-    } else if (magnitude(distanceError) <= DISTANCE_TOLERANCE_COUNTS &&
-               magnitude(angleError) <= ANGLE_TOLERANCE_COUNTS) {
-        angleCorrection = 0.0f;
     }
 
     float leftTarget = limitPWM(distanceCorrection + angleCorrection);
@@ -162,10 +166,9 @@ void updatePID(void)
     setMotorRPWM(rightPWM);
 
     /* A pivot settles on heading alone. A forward move must also reach
-     * its distance target. Both require low wheel motion for 50 ticks. */
+     * its distance target. Both require low wheel motion for SETTLED_TICKS. */
     uint8_t closeAndSlow = havePreviousSample &&
-        (isPivot || magnitude(distanceError) <= DISTANCE_TOLERANCE_COUNTS) &&
-        magnitude(angleError) <= ANGLE_TOLERANCE_COUNTS &&
+        (isPivot || distanceReached) && angleReached &&
         magnitude((float)(left - oldLeftCount)) <= SETTLED_COUNTS_PER_TICK &&
         magnitude((float)(right - oldRightCount)) <= SETTLED_COUNTS_PER_TICK;
     if (closeAndSlow) {

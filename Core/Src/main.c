@@ -170,6 +170,27 @@ static void UpdateRoute(void)
     observingPause = 0;
 }
 
+/* Blink once per route step in each repeating group after a fault.
+ * The KEY interrupt controls the same LED during a button press. */
+static void UpdateFaultLED(void)
+{
+    static uint8_t wasFaulted = 0;
+    static uint32_t blinkStartedAt = 0;
+    uint8_t faulted = pidFault != PID_FAULT_NONE;
+    if (faulted && !wasFaulted) blinkStartedAt = HAL_GetTick();
+    if (faulted && HAL_GPIO_ReadPin(Button_GPIO_Port, Button_Pin) == GPIO_PIN_SET) {
+        uint32_t blinkCount = nextStep ? (uint32_t)nextStep : 1U;
+        uint32_t pulseTime = blinkCount * 400U;
+        uint32_t phase = (HAL_GetTick() - blinkStartedAt) % (pulseTime + 1200U);
+        uint8_t ledOn = phase < pulseTime && phase % 400U < 180U;
+        HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, ledOn ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    } else if (!faulted && wasFaulted &&
+               HAL_GPIO_ReadPin(Button_GPIO_Port, Button_Pin) == GPIO_PIN_SET) {
+        HAL_GPIO_WritePin(LED_GPIO_Port, LED_Pin, GPIO_PIN_SET);
+    }
+    wasFaulted = faulted;
+}
+
 /* Events: 0 = none, 1 = short release while stopped, 2 = hold for DFU.
  * Debounce in main; GPIO interrupt still handles the existing button LED.
  * Pressing while running stops the test; its release must not restart it. */
@@ -314,6 +335,7 @@ resetPID(); /* Stay stopped after flashing, power-up, or NRST. */
     }
   PIDdone();
   UpdateRoute();
+  UpdateFaultLED();
   // static uint32_t last_tx = 0;
   // char buf[512];
   // if (HAL_GetTick() - last_tx >= 50) {

@@ -26,8 +26,11 @@ Enter DFU with BOOT0 and NRST if needed.
 - Power-up and reset leave both motors stopped.
 - A short press and release of **KEY** starts the selected test.
 - Press **KEY** during the route, including a pause, to cancel it.
-- A step has a three-second timeout. After a timeout, a new short press starts
-  the route again from step one. Reposition the rat at the start first.
+- Turns time out after three seconds and forward moves after 3.5 seconds.
+  After a timeout, a new short press starts the route from step one.
+  Reposition the rat at the start first.
+- If a route step faults, the Black Pill LED repeats a group of blinks.
+  The number of blinks identifies the step that faulted.
 - Hold **KEY** for one second to enter DFU.
 
 ## Where to edit
@@ -35,7 +38,7 @@ Enter DFU with BOOT0 and NRST if needed.
 - [Route and pauses](Core/Src/main.c): edit `selectedRoute` and `routePauseMs`.
   A positive pivot is right and a negative pivot is left.
 - [Calibration and test selection](Core/Inc/guide4_config.h): the current
-  settings are **1010 counts per cell**, **852 counts per quarter-turn** and
+  settings are **1150 counts per cell**, **852 counts per quarter-turn** and
   a **0.70 right encoder scale**. Set `GUIDE4_TEST_MODE` to choose the maze
   route, the short route, a single cell or a left-turn test.
 - [PD control](Core/Src/pid.c): forward moves settle on distance and heading.
@@ -50,5 +53,5 @@ Teleplot reports `routeStep` (the last step started, counting from 1),
 `distanceError`, `turnError` and `turnFault` (0 none, 1 timeout, 2 out of range).
 
 The Windows Debug build passed. Individual moves and turns were tested on the
-rat. The latest full route and stopping changes still need an end-to-end
-hardware run.
+rat, and the latest maze run mostly worked. Confirm the listed commands against
+the intended maze path before relying on this sequence for competition.
