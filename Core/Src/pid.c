@@ -1,115 +1,201 @@
-/*
- * pid.c
- */
-
-#include "main.h"
+/* Part 2 reference: replace the Part 1 module only when ready.
+ * Requires forward-positive encoder readings and forward-positive motor PWM.
+ * No gains or calibration values in this example have been hardware tested. */
 #include "pid.h"
-#include "motors.h"
+#include "controller.h"
+#include "guide4_config.h"
 #include "encoders.h"
+#include "motors.h"
 
-// Start at 0
-static const float kPw = 0.0f;
-static const float kDw = 0.0f;
-
-// Example test settings, need to be tuned
-static const float forwardPWM = 0.30f;
-static const float maxCorrection = 0.15f;
-
-/* Main enables control after hardware initialization. */
 volatile uint8_t pidEnabled = 0;
+volatile PIDFault pidFault = PID_FAULT_NONE;
+volatile float pidDistanceError = 0.0f;
+volatile float pidAngleError = 0.0f;
 
-void resetPID() {
-	/*
-	 * For Guide 4.1: This function does not need to do anything
-	 * For Guide 4.2: This function should reset all the variables you define in this file to help with PID to their default
-	 * values. You should also reset your motors and encoder counts (if you tell your rat to turn 90 degrees, there will be a big
-	 * difference in encoder counts after it turns. If you follow that by telling your rat to drive straight without first
-	 * resetting the encoder counts, your rat is going to see a huge angle error and be very unhappy).
-	 *
-	 * You should additionally set your distance and error goal values (and your oldDistanceError and oldAngleError) to zero.
-	 */
+static float distanceGoal = 0.0f;
+static float angleGoal = 0.0f;
+static float oldDistanceError = 0.0f;
+static float oldAngleError = 0.0f;
+static float oldLeftPWM = 0.0f;
+static float oldRightPWM = 0.0f;
+static int32_t oldLeftCount = 0;
+static int32_t oldRightCount = 0;
+static uint8_t havePreviousSample = 0;
+static volatile uint32_t settledTicks = 0;
+static uint32_t commandStartedAt = 0;
+
+static float magnitude(float value)
+{
+    return value < 0.0f ? -value : value;
 }
 
-void updatePID() {
-	/*
-	 * This function will do the heavy lifting PID logic. It should do the following: read the encoder counts to determine an error,
-	 * use that error along with some PD constants you determine in order to determine how to set the motor speeds, and then actually
-	 * set the motor speeds.
-	 *
-	 * For Guide 4.1: implement this function to get your rat to drive forwards indefinitely in a straight line. Refer to pseudocode
-	 * example document on the google drive for some pointers
-	 *
-	 * TIPS (Guide 4.1): Create kPw and kDw variables, and use a variable to store the previous error for use in computing your
-	 * derivative term. You may get better performance by having your kDw term average the previous handful of error values instead of the
-	 * immediately previous one, or using a stored error from 10-15 cycles ago (stored in an array?). This is because systick calls so frequently
-	 * that the error change may be very small and hard to operate on.
-	 *
-	 * For Guide 4.2: implement this function so it calculates distanceError as the difference between your goal distance and the average of
-	 * your left and right encoder counts. Calculate angleError as the difference between your goal angle and the difference between your left and
-	 * right encoder counts. Refer to pseudocode example document on the google drive for some pointers.
-	 */
+static float clamp(float value, float maximum)
+{
+    if (value > maximum) return maximum;
+    if (value < -maximum) return -maximum;
+    return value;
+}
 
-	 static int32_t previousError = 0;
-	 static uint8_t havePreviousError = 0;
+static float rampPWM(float target, float previous)
+{
+    if (PWM_CHANGE_PER_TICK <= 0.0f) return target;
+    return previous + clamp(target - previous, PWM_CHANGE_PER_TICK);
+}
 
-	 if (!pidEnabled) {
-		previousError = 0;
-		havePreviousError = 0;
-		return;
-	 }
+/* Call from main, after encoder/PWM initialization, or between movements. */
+void resetPID(void)
+{
+    uint32_t savedMask = __get_PRIMASK();
+    __disable_irq();
+    pidEnabled = 0;
+    resetMotors();
+    resetEncoders();
+    distanceGoal = 0.0f;
+    angleGoal = 0.0f;
+    oldDistanceError = 0.0f;
+    oldAngleError = 0.0f;
+    pidDistanceError = 0.0f;
+    pidAngleError = 0.0f;
+    oldLeftPWM = 0.0f;
+    oldRightPWM = 0.0f;
+    oldLeftCount = 0;
+    oldRightCount = 0;
+    havePreviousSample = 0;
+    settledTicks = 0;
+    commandStartedAt = HAL_GetTick();
+    pidFault = PID_FAULT_NONE;
+    currentState = STATE_IDLE;
+    __set_PRIMASK(savedMask);
+}
 
-	  /* Read the current counts directly from the encoder functions. */
-    int32_t leftCount = getLeftEncoderCounts();
-    int32_t rightCount = getRightEncoderCounts();
+/* An immediate stop bypasses the optional PWM ramp. */
+void stopPID(void)
+{
+    uint32_t savedMask = __get_PRIMASK();
+    __disable_irq();
+    pidEnabled = 0;
+    resetMotors();
+    oldLeftPWM = 0.0f;
+    oldRightPWM = 0.0f;
+    settledTicks = 0;
+    currentState = STATE_IDLE;
+    __set_PRIMASK(savedMask);
+}
 
-    /* Positive error means the right wheel has travelled farther. */
-    int32_t error = rightCount - leftCount;
+/* Set goals while pidEnabled is zero, before starting a command. */
+void setPIDGoalD(int16_t distance)
+{
+    distanceGoal = (float)distance;
+}
 
-	 /* Avoid a derivative jump on the first update. */
-    int32_t errorChange = 0;
-    if (havePreviousError) {
-        errorChange = error - previousError;
+void setPIDGoalA(int16_t angle)
+{
+    angleGoal = (float)angle;
+}
+
+/* Called once per millisecond from SysTick. No delays or USB calls here. */
+void updatePID(void)
+{
+    if (!pidEnabled || currentState != STATE_MOVING) return;
+
+    int32_t left = getLeftEncoderCounts();
+    int32_t right = getRightEncoderCounts();
+    if (left >= ENCODER_STOP_COUNT || left <= -ENCODER_STOP_COUNT ||
+        right >= ENCODER_STOP_COUNT || right <= -ENCODER_STOP_COUNT) {
+        stopPID();
+        pidFault = PID_FAULT_RANGE;
+        return;
+    }
+    uint32_t timeoutMs = distanceGoal != 0.0f ? MOVE_TIMEOUT_MS : COMMAND_TIMEOUT_MS;
+    if ((uint32_t)(HAL_GetTick() - commandStartedAt) >= timeoutMs) {
+        stopPID();
+        pidFault = PID_FAULT_TIMEOUT;
+        return;
     }
 
-    float correction =
-        kPw * (float)error +
-        kDw * (float)errorChange;
+    /* Average the two wheel distances for forward travel. Subtract them for
+     * heading: left forward and right backward make a positive (CW) angle. */
+    float scaledRight = RIGHT_ENCODER_SCALE * (float)right;
+    float distance = 0.5f * ((float)left + scaledRight);
+    float angle = (float)left - scaledRight;
+    float distanceError = distanceGoal - distance;
+    float angleError = angleGoal - angle;
 
-	 /* Keep the correction within our chosen bounds. */
-    if (correction > maxCorrection) {
-        correction = maxCorrection;
-    } else if (correction < -maxCorrection) {
-        correction = -maxCorrection;
+    float distanceChange = 0.0f;
+    float angleChange = 0.0f;
+    if (havePreviousSample) {
+        distanceChange = distanceError - oldDistanceError;
+        angleChange = angleError - oldAngleError;
     }
 
-	/* Help the wheel that is behind and slow the one ahead. */
-    setMotorLPWM(forwardPWM + correction);
-    setMotorRPWM(forwardPWM - correction);
+    uint8_t isPivot = angleGoal != 0.0f && distanceGoal == 0.0f;
+    uint8_t distanceReached = magnitude(distanceError) <= DISTANCE_TOLERANCE_COUNTS;
+    float angleTolerance = isPivot ? ANGLE_TOLERANCE_COUNTS : MOVE_ANGLE_TOLERANCE_COUNTS;
+    uint8_t angleReached = magnitude(angleError) <= angleTolerance;
+    /* A pivot uses equal and opposite drive. Its average wheel count can
+     * be nonzero because the straight-line scale is applied to both modes. */
+    float distanceCorrection = 0.0f;
+    if (!isPivot && !distanceReached) {
+        distanceCorrection = clamp(
+            KP_DISTANCE * distanceError + KD_DISTANCE * distanceChange,
+            MAX_DISTANCE_PWM);
+        if (distanceGoal != 0.0f && magnitude(distanceCorrection) < MIN_DISTANCE_PWM) {
+            distanceCorrection = distanceError > 0.0f ? MIN_DISTANCE_PWM : -MIN_DISTANCE_PWM;
+        }
+    }
+    /* Once distance is reached, finish any remaining heading error in place.
+     * Ordinary steering PWM alone can be too low to move a stopped wheel. */
+    uint8_t correctInPlace = isPivot || distanceReached;
+    float angleLimit = correctInPlace ? MAX_PIVOT_PWM : MAX_ANGLE_PWM;
+    float angleCorrection = clamp(
+        KP_ANGLE * angleError + KD_ANGLE * angleChange,
+        angleLimit);
+    if (correctInPlace) {
+        if (angleReached) {
+            angleCorrection = 0.0f;
+        } else if (magnitude(angleCorrection) < MIN_PIVOT_PWM) {
+            angleCorrection = angleError > 0.0f ? MIN_PIVOT_PWM : -MIN_PIVOT_PWM;
+        }
+    }
 
-    previousError = error;
-    havePreviousError = 1;
+    float leftTarget = limitPWM(distanceCorrection + angleCorrection);
+    float rightTarget = limitPWM(distanceCorrection - angleCorrection);
+    float leftPWM = rampPWM(leftTarget, oldLeftPWM);
+    float rightPWM = rampPWM(rightTarget, oldRightPWM);
+    setMotorLPWM(leftPWM);
+    setMotorRPWM(rightPWM);
 
+    /* A pivot settles on heading alone. A forward move must also reach
+     * its distance target. Both require low wheel motion for SETTLED_TICKS. */
+    uint8_t closeAndSlow = havePreviousSample &&
+        (isPivot || distanceReached) && angleReached &&
+        magnitude((float)(left - oldLeftCount)) <= SETTLED_COUNTS_PER_TICK &&
+        magnitude((float)(right - oldRightCount)) <= SETTLED_COUNTS_PER_TICK;
+    if (closeAndSlow) {
+        if (settledTicks < SETTLED_TICKS) ++settledTicks;
+    } else {
+        settledTicks = 0;
+    }
+
+    pidDistanceError = distanceError;
+    pidAngleError = angleError;
+    oldDistanceError = distanceError;
+    oldAngleError = angleError;
+    oldLeftCount = left;
+    oldRightCount = right;
+    oldLeftPWM = leftPWM;
+    oldRightPWM = rightPWM;
+    havePreviousSample = 1;
 }
 
-void setPIDGoalD(int16_t distance) {
-	/*
-	 * For Guide 4.1: this function does not need to do anything.
-	 * For Guide 4.2: this function should set a variable that stores the goal distance.
-	 */
-}
-
-void setPIDGoalA(int16_t angle) {
-	/*
-	 * For Guide 4.1: this function does not need to do anything
-	 * For Guide 4.2: This function should set a variable that stores the goal angle.
-	 */
-}
-
-void PIDdone(void) {
-	/*
-	 * For Guide 4.1: this function does not need to do anything (your rat should just drive straight indefinitely)
-	 * For Guide 4.2: this function should set the currentState to STATE_IDLE if the Rat has achieved the set goal. One way to do this by having updatePID() set some variable when
-	 * the error is zero (realistically, have it set the variable when the error is close to zero, not just exactly zero). You will have better results if you make
-	 * PIDdone() return true only if the error has been sufficiently close to zero for a certain number, say, 50, of SysTick calls in a row.
-	 */
+/* Called repeatedly from main. Completion is measured in SysTick updates. */
+void PIDdone(void)
+{
+    uint32_t savedMask = __get_PRIMASK();
+    __disable_irq();
+    if (pidEnabled && currentState == STATE_MOVING &&
+        settledTicks >= SETTLED_TICKS) {
+        stopPID();
+    }
+    __set_PRIMASK(savedMask);
 }

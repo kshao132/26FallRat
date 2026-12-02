@@ -1,20 +1,16 @@
-/*
- * controller.h
- */
-
-#ifndef INC_CONTROLLER_H_
-#define INC_CONTROLLER_H_
+#ifndef GUIDE4_CONTROLLER_H
+#define GUIDE4_CONTROLLER_H
 
 #include "main.h"
 
 typedef enum {
     STATE_IDLE,
-    STATE_MOVING,
+    STATE_MOVING
 } MoveState;
 
-extern MoveState currentState;
+extern volatile MoveState currentState;
 
-void move(int8_t n);
-void turn(int8_t n);
+void move(int8_t cells);
+void turn(int8_t quarterTurns);
 
-#endif /* INC_CONTROLLER_H_ */
+#endif

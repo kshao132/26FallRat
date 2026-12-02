@@ -1,5 +1,9 @@
 # Guide 4: from straight-line control to a fixed route
 
+For the integrated maze route and current controls, start with the
+[repository README](../README.md). The sections below document the earlier
+calibration and implementation walkthrough.
+
 This describes the remaining programming from **Micromouse 2026-2027 Guide 4:
 Driving with PID**, Parts 1 and 2. It follows the guide's tasks, while the
 attached example code uses explicitly documented implementation choices.
@@ -30,7 +34,7 @@ still required:
    normalize that accessor's sign in `encoders.c`. Review the counter-rebasing
    write in `systick.c` too: it must convert normalized counts back to the raw
    right-timer direction if the right accessor is negated.
-3. `pid.c` starts with `forwardPWM = 0.30f`, `maxCorrection = 0.15f`, and both
+3. `pid.c` starts with `forwardPWM = 0.25f`, `maxCorrection = 0.10f`, and both
    angle gains zero. These are initial settings, not tested motor speeds.
 4. Gradually tune `kPw` first, then `kDw`, as Part 1 Step 3 describes. These D
    gains multiply error change per 1 ms update, not change per second.
@@ -155,8 +159,11 @@ The files are intentionally outside `Core` and not listed in CMake.
 
 When ready, replace corresponding active files rather than adding duplicates.
 Keep the existing `systick.h`. Copy `guide4_config.h` into `Core/Inc`.
-Replace Part 1's startup `pidEnabled = 1` with `resetPID()` after hardware
-setup; commands now enable control themselves. Use `stopPID()` before DFU
+Part 1 now waits for KEY and uses `startStraightTest()` with a three-second
+deadline. When adopting Part 2, replace the button event's startStraightTest
+call with your chosen command/route arming logic and remove the Part 1 timed
+test module. Keep `resetPID()` after hardware setup. Commands now enable
+control themselves. Use `stopPID()` before DFU
 blinking. No new CubeMX configuration is required for these functions.
 
 The calibration defaults are zero, so example commands reject moves until

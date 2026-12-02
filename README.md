@@ -1,46 +1,57 @@
-# Micromouse: Guide 4 Part 1
+# Micromouse Guide 4: maze route
 
-This branch contains the complete current straight-line PD implementation,
-based on Kevin's completed Guide 3 code. It is ready to build, but has not been
-tuned or physically verified on the rat.
+The default firmware runs the 13-command maze route in [main.c](Core/Src/main.c).
+Start at the first cell center facing the first forward segment.
 
-## What runs
-
-- After hardware initialization, both motors are commanded at 30% PWM.
-- SysTick calls the encoder-based PD update every millisecond.
-- `kPw` and `kDw` are deliberately zero initially. This means equal motor PWM
-  with **no steering correction yet**; it does not guarantee straight travel.
-- There is no startup countdown or automatic timed stop.
-- Holding the user button for one second stops control and motors, blinks the
-  LED, and requests DFU mode for flashing.
-- Existing Guide 3 IR and encoder Teleplot output remains present. The
-  calculated PD error has not yet been added to Teleplot.
-
-## Windows build
-
-Open this repository folder in VS Code and use the existing build task, or:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/rat.ps1 -Action Build
+```text
+Forward 1 → Left → Forward 1 → Right → Forward 1 → Left
+→ Forward 1 → Left → Forward 1 → Left → Forward 2 → Right → Forward 2 → Stop
 ```
 
-The project uses the existing Windows STM32Cube GCC setup. Open
-`26Fall_Rat.ioc` in CubeMX to inspect the saved hardware configuration.
-No additional CubeMX peripheral configuration is needed for Guide 4.
-Installed tools and USB drivers are not supplied by Git.
+The route covers nine forward cells and six quarter-turns. Each command must
+settle before the next begins, with a 50 ms pause between commands.
 
-## Code and next steps
+## Get and run the code
 
-- `Core/Src/pid.c`: current Part 1 controller and untuned constants.
-- `Core/Src/systick.c`: millisecond update and Part 1 counter overflow handling.
-- `Core/Src/stm32f4xx_it.c`: interrupt connection.
-- `Core/Src/main.c`: startup enable and stop-before-DFU behavior.
-- `Core/Src/controller.c`: Part 2 move/turn stubs, intentionally unfinished.
-- [Guide 4 remaining programming instructions](docs/GUIDE4-NEXT-STEPS.md).
-- [Separate Part 2 example files](docs/guide4-part2-examples/START-HERE.txt).
+```sh
+git fetch origin
+git switch --track origin/codex/guide4-straight-line
+```
 
-The examples are excluded from the firmware source list. They are reference
-replacements for later work, not active Part 2 functionality.
+If that branch already exists locally, switch to it and run `git pull --ff-only`.
+Open the repository folder in VS Code. On Windows, run **Build Rat** to compile
+or **Flash via DFU (CubeProgrammer)** to build, program and verify the board.
+Enter DFU with BOOT0 and NRST if needed.
 
-Historical `GUIDE1-CHANGES.md` and `GUIDE2-PROGRESS.md` describe earlier stages;
-their unfinished-work notes are not the status of this Guide 4 branch.
+- Power-up and reset leave both motors stopped.
+- A short press and release of **KEY** starts the selected test.
+- Press **KEY** during the route, including a pause, to cancel it.
+- Turns time out after three seconds and forward moves after 3.5 seconds.
+  After a timeout, a new short press starts the route from step one.
+  Reposition the rat at the start first.
+- If a route step faults, the Black Pill LED repeats a group of blinks.
+  The number of blinks identifies the step that faulted.
+- Hold **KEY** for one second to enter DFU.
+
+## Where to edit
+
+- [Route and pauses](Core/Src/main.c): edit `selectedRoute` and `routePauseMs`.
+  A positive pivot is right and a negative pivot is left.
+- [Calibration and test selection](Core/Inc/guide4_config.h): the current
+  settings are **1150 counts per cell**, **852 counts per quarter-turn** and
+  a **0.70 right encoder scale**. Set `GUIDE4_TEST_MODE` to choose the maze
+  route, the short route, a single cell or a left-turn test.
+- [PD control](Core/Src/pid.c): forward moves settle on distance and heading.
+  In-place turns use heading and wheel motion to settle.
+- [CubeMX project](26Fall_Rat.ioc) and [motor outputs](Core/Src/motors.c):
+  on this rat, positive PWM uses PB9 / TIM4 CH4 for left and PB6 / TIM4 CH1
+  for right. The left pin labels in CubeMX still use the guide's naming.
+- [Guide 4 walkthrough](docs/GUIDE4-NEXT-STEPS.md): earlier calibration steps
+  and separate reference examples.
+
+Teleplot reports `routeStep` (the last step started, counting from 1),
+`distanceError`, `turnError` and `turnFault` (0 none, 1 timeout, 2 out of range).
+
+The Windows Debug build passed. Individual moves and turns were tested on the
+rat, and the latest maze run mostly worked. Confirm the listed commands against
+the intended maze path before relying on this sequence for competition.
