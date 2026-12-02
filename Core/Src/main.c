@@ -31,6 +31,8 @@ directory of this software component.
 #include "irs.h"
 #include "delay.h"
 #include "pid.h"
+#include "controller.h"
+#include "guide4_config.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -86,6 +88,131 @@ static void MX_ADC1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+/* Positive values mean forward cells or right quarter-turns.
+ * A negative pivot value means a left quarter-turn. */
+typedef enum { DRIVE_CELLS, PIVOT } RouteAction;
+typedef struct {
+    RouteAction action;
+    int8_t amount;
+} RouteStep;
+
+#if GUIDE4_TEST_MODE == GUIDE4_TEST_SHORT_ROUTE
+static const RouteStep selectedRoute[] = {
+    {DRIVE_CELLS, 1}, {PIVOT, 1}, {DRIVE_CELLS, 1}
+};
+#elif GUIDE4_TEST_MODE == GUIDE4_TEST_MAZE_ROUTE
+static const RouteStep selectedRoute[] = {
+    {DRIVE_CELLS, 1}, {PIVOT, -1},
+    {DRIVE_CELLS, 1}, {PIVOT,  1},
+    {DRIVE_CELLS, 1}, {PIVOT, -1},
+    {DRIVE_CELLS, 1}, {PIVOT, -1},
+    {DRIVE_CELLS, 1}, {PIVOT, -1},
+    {DRIVE_CELLS, 2}, {PIVOT,  1},
+    {DRIVE_CELLS, 2}
+};
+#endif
+
+static const RouteStep *activeRoute = NULL;
+static size_t routeLength = 0;
+static size_t nextStep = 0;
+static uint8_t observingPause = 0;
+static uint32_t pauseStartedAt = 0;
+static const uint32_t routePauseMs = 50U;
+
+/* Arm only on a short KEY press. The first step starts immediately. */
+#if GUIDE4_TEST_MODE == GUIDE4_TEST_SHORT_ROUTE || GUIDE4_TEST_MODE == GUIDE4_TEST_MAZE_ROUTE
+static void StartRoute(const RouteStep *steps, size_t length)
+{
+    if (activeRoute || currentState != STATE_IDLE || pidFault) return;
+    activeRoute = steps;
+    routeLength = length;
+    nextStep = 0;
+    observingPause = 0;
+}
+#endif
+
+/* Call after PIDdone(). Wait for each step to settle, then pause without
+ * blocking button handling, Teleplot, or the interrupt that drives the motors. */
+static void UpdateRoute(void)
+{
+    if (!activeRoute) return;
+    if (pidFault) {
+        activeRoute = NULL;
+        return;
+    }
+    if (currentState != STATE_IDLE) return;
+    if (nextStep >= routeLength) {
+        activeRoute = NULL;
+        return;
+    }
+
+    if (nextStep > 0) {
+        uint32_t now = HAL_GetTick();
+        if (!observingPause) {
+            pauseStartedAt = now;
+            observingPause = 1;
+        }
+        if ((uint32_t)(now - pauseStartedAt) < routePauseMs) return;
+    }
+
+    RouteStep step = activeRoute[nextStep];
+    if (step.action == DRIVE_CELLS) {
+        move(step.amount);
+    } else {
+        turn(step.amount);
+    }
+    if (currentState != STATE_MOVING) {
+        activeRoute = NULL; /* The controller rejected this command. */
+        return;
+    }
+    ++nextStep;
+    observingPause = 0;
+}
+
+/* Events: 0 = none, 1 = short release while stopped, 2 = hold for DFU.
+ * Debounce in main; GPIO interrupt still handles the existing button LED.
+ * Pressing while running stops the test; its release must not restart it. */
+static uint8_t PollTestButton(void)
+{
+    static GPIO_PinState lastRaw = GPIO_PIN_SET;
+    static GPIO_PinState stable = GPIO_PIN_SET;
+    static uint32_t changedAt = 0;
+    static uint32_t pressedAt = 0;
+    static uint8_t longReported = 0;
+    static uint8_t stoppedThisPress = 0;
+    uint32_t now = HAL_GetTick();
+    GPIO_PinState raw = HAL_GPIO_ReadPin(Button_GPIO_Port, Button_Pin);
+
+    if (raw != lastRaw) {
+        lastRaw = raw;
+        changedAt = now;
+    }
+    if (raw != stable && (uint32_t)(now - changedAt) >= 30U) {
+        stable = raw;
+        if (stable == GPIO_PIN_RESET) {
+            pressedAt = now;
+            longReported = 0;
+            stoppedThisPress = pidEnabled || activeRoute != NULL;
+            if (stoppedThisPress) {
+                activeRoute = NULL;
+                stopPID();
+            }
+        } else if (!longReported) {
+            if ((uint32_t)(now - pressedAt) >= 1000U) {
+                longReported = 1;
+                return 2;
+            }
+            if (!stoppedThisPress) return 1;
+        }
+    }
+    if (stable == GPIO_PIN_RESET && !longReported &&
+        (uint32_t)(now - pressedAt) >= 1000U) {
+        longReported = 1;
+        return 2;
+    }
+    return 0;
+}
 
 /* USER CODE END 0 */
 
@@ -143,7 +270,7 @@ HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_3);
 HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_4);
 resetMotors();
 Delay_Init();
-pidEnabled = 1;
+resetPID(); /* Stay stopped after flashing, power-up, or NRST. */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -155,10 +282,28 @@ pidEnabled = 1;
     /* USER CODE BEGIN 3 */
   left_counts = getLeftEncoderCounts();
   right_counts = getRightEncoderCounts();
- if (button_held && (HAL_GetTick() - press_time >= 1000U)) {
+  static unsigned int keyStarts = 0;
+  uint8_t buttonEvent = PollTestButton();
+  if (buttonEvent == 1) {
+      ++keyStarts;
+      /* Only a new manual start can acknowledge a timeout. */
+      if (pidFault == PID_FAULT_TIMEOUT) {
+          pidFault = PID_FAULT_NONE;
+      }
+#if GUIDE4_TEST_MODE == GUIDE4_TEST_ONE_CELL
+      move(1);
+#elif GUIDE4_TEST_MODE == GUIDE4_TEST_LEFT_TURN
+      turn(-1);
+#elif GUIDE4_TEST_MODE == GUIDE4_TEST_SHORT_ROUTE || GUIDE4_TEST_MODE == GUIDE4_TEST_MAZE_ROUTE
+      StartRoute(selectedRoute, sizeof selectedRoute / sizeof selectedRoute[0]);
+#else
+#error "Unknown GUIDE4_TEST_MODE"
+#endif
+  }
+  if (buttonEvent == 2) {
     // Blink three times before entering DFU.
-    pidEnabled = 0;
-    resetMotors();
+    activeRoute = NULL;
+    stopPID();
     for (int i = 0; i < 6; i++) {
         HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
         HAL_Delay(100);
@@ -167,6 +312,8 @@ pidEnabled = 1;
     dfu_boot_flag = DFU_MAGIC_KEY;
     HAL_NVIC_SystemReset();
     }
+  PIDdone();
+  UpdateRoute();
   // static uint32_t last_tx = 0;
   // char buf[512];
   // if (HAL_GetTick() - last_tx >= 50) {
@@ -190,8 +337,16 @@ pidEnabled = 1;
                       ">ir1:%u\n"
                       ">ir2:%u\n"
                       ">ir3:%u\n"
-                      ">ir4:%u\n",
-                      left_counts, right_counts, ir1, ir2, ir3, ir4);
+                      ">ir4:%u\n"
+                      ">keyStarts:%u\n"
+                      ">routeStep:%u\n"
+                      ">distanceError:%d\n"
+                      ">turnError:%d\n"
+                      ">turnFault:%u\n",
+                      left_counts, right_counts, ir1, ir2, ir3, ir4,
+                      keyStarts, (unsigned int)nextStep,
+                      (int)pidDistanceError, (int)pidAngleError,
+                      (unsigned int)pidFault);
       CDC_Transmit_FS((uint8_t *) buf, (uint16_t) n);
   }
 
