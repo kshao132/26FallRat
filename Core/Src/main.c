@@ -107,7 +107,6 @@ static const RouteStep selectedRoute[] = {
     {DRIVE_CELLS, 1}, {PIVOT,  1},
     {DRIVE_CELLS, 1}, {PIVOT, -1},
     {DRIVE_CELLS, 1}, {PIVOT, -1},
-    {DRIVE_CELLS, 1}, {PIVOT, -1},
     {DRIVE_CELLS, 2}, {PIVOT,  1},
     {DRIVE_CELLS, 2}
 };

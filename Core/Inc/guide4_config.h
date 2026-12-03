@@ -11,7 +11,7 @@
 #endif
 
 /* Measure these on YOUR rat. Zero means not measured; commands are rejected. */
-#define COUNTS_PER_CELL       1150.0f
+#define COUNTS_PER_CELL       1100.0f
 /* Convert raw right counts to left-equivalent counts before comparing wheels. */
 #define RIGHT_ENCODER_SCALE 0.70f
 /* Part 1 straight-line video settings, kept here for reference:
@@ -59,6 +59,6 @@
 /* Stop a stuck command. A fresh KEY press can acknowledge a timeout. */
 #define COMMAND_TIMEOUT_MS 3000U
 /* Give the longer cell calibration extra time to settle during a move. */
-#define MOVE_TIMEOUT_MS 3500U
+#define MOVE_TIMEOUT_MS 4500U
 
 #endif

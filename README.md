@@ -19,9 +19,14 @@ git switch --track origin/codex/guide4-straight-line
 ```
 
 If that branch already exists locally, switch to it and run `git pull --ff-only`.
-Open the repository folder in VS Code. On Windows, run **Build Rat** to compile
-or **Flash via DFU (CubeProgrammer)** to build, program and verify the board.
-Enter DFU with BOOT0 and NRST if needed.
+Open the repository folder in VS Code. On macOS and Windows, run **Build Rat**
+to compile or **Flash via DFU (CubeProgrammer)** to build, program and verify the
+board. Enter DFU with BOOT0 and NRST if needed.
+
+On macOS, you can also build from the repository folder with
+`bash tools/rat-macos.sh Build`. The firmware is written to
+`build/macos-clang-debug/26Fall_Rat.elf`. See [START-HERE.md](START-HERE.md)
+for toolchain setup and DFU commands.
 
 - Power-up and reset leave both motors stopped.
 - A short press and release of **KEY** starts the selected test.
